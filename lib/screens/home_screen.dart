@@ -30,6 +30,10 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _roomRestoreTried = false;
   bool _showYesBanner = false;
   bool _bannerFollowUp = false;
+  bool _showWhatsNew = false;
+  // "What's new" strip: once per account, like the YES banner, and
+  // never after this moment. 2026-11-23 17:55 IST is 2026-11-23 12:25 UTC.
+  static final DateTime _whatsNewExpiry = DateTime.utc(2026, 11, 23, 12, 25);
   String? _bannerCheckedNick;
   bool _chatNotifyAskTried = false;
 
@@ -55,6 +59,14 @@ class _HomeScreenState extends State<HomeScreen> {
     if (!mounted) return;
     if (sp.getBool('yesBannerDone_$nick') != true) {
       setState(() => _showYesBanner = true);
+    }
+    // "What's new": once per account, same pattern as the YES banner.
+    // Mark it seen the moment it is shown, so the next open never
+    // shows it again, even inside the 24 hour window.
+    if (DateTime.now().isBefore(_whatsNewExpiry) &&
+        sp.getBool('whatsNewSeen11_$nick') != true) {
+      await sp.setBool('whatsNewSeen11_$nick', true);
+      if (mounted) setState(() => _showWhatsNew = true);
     }
   }
 
@@ -233,10 +245,13 @@ class _HomeScreenState extends State<HomeScreen> {
     _maybeAskChatNotifications(st, user.nickname);
     _maybeRestoreRoom(st);
 
+    final showWhatsNew =
+        DateTime.now().isBefore(_whatsNewExpiry) && _showWhatsNew;
     return Scaffold(
       body: SafeArea(
         child: Column(
           children: [
+            if (showWhatsNew) _whatsNewBanner(),
             if (_showYesBanner) _yesBanner(),
             Expanded(
               child: Stack(
@@ -263,6 +278,50 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// "What's new" strip at the top of Home. Lives for 24 hours from
+  /// the deploy (until 2026-11-23 17:55 IST) and shows at most once
+  /// per account: the flag whatsNewSeen11_<nickname> is set the moment
+  /// it is shown, so later opens never show it again. The close
+  /// button only hides it for the current session. Text has no dash
+  /// characters anywhere, by request.
+  Widget _whatsNewBanner() {
+    return Container(
+      color: yptCardColor(context),
+      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'What\'s new',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: yptGrey100(context)),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Tasks no longer show as completed a day early, thanks to maaii.coree. Ticking a task now keeps the exact time from the server, so the date is worked out from your local time.',
+                  style:
+                      TextStyle(fontSize: 12, color: yptGrey500(context)),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: () => setState(() => _showWhatsNew = false),
+            icon: Icon(Icons.close, size: 16, color: yptGrey500(context)),
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+          ),
+        ],
       ),
     );
   }
