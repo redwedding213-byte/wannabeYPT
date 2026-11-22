@@ -266,6 +266,13 @@ class SubjectTimeSnapshot {
 /// before/after diff: ticking the sample task done flipped only
 /// s → 3 and bumped ua), d:? (stayed null when done), u:userId,
 /// sd:subject id, o:order, ca/ua:created/updated, ad:?, dl:deleted}.
+/// `sa` is an instant, not a plain date: a task for Nov 22 created
+/// at 5 AM local is Nov 21 in UTC, so reading sa.substring(0, 10)
+/// showed it a day early (maaii.coree, 2026-11-22). The date is
+/// therefore computed from the instant in local time, with the YPT
+/// 5 AM study-day reset (before 5 AM local counts as the previous
+/// day), following Desky's StudyDayHelper. The raw `sa` is kept
+/// verbatim so updates send the same instant back.
 /// Server score for half-done tasks (official-app parity). Score 1
 /// is PROVEN not half-done: the site showed a triangle for 1 while
 /// the official app showed a cross (user-verified 2026-10-29). The
@@ -279,7 +286,8 @@ const int kTaskHalfDoneScore = 2;
 class YptTask {
   final int id;
   final String title; // t
-  final String date; // sa → yyyy-MM-dd
+  final String date; // sa → yyyy-MM-dd, in local time with the 5 AM study-day reset
+  final String startAtRaw; // raw sa verbatim, kept so updates send the same instant back
   final int subjectId; // sd
   final int status; // s, 3 means done, 2 is the half-done candidate, 1 means not done in the official app
   final bool deleted; // dl
@@ -289,6 +297,7 @@ class YptTask {
     required this.id,
     required this.title,
     required this.date,
+    this.startAtRaw = '',
     required this.subjectId,
     required this.status,
     required this.deleted,
@@ -297,12 +306,64 @@ class YptTask {
 
   bool get done => status == 3;
 
+  /// YPT study day starts at 5 AM local time (Desky parity, adapted
+  /// to the device local timezone since this client has no
+  /// country/GMT registry).
+  static const int _resetHour = 5;
+
+  static final RegExp _explicitZone = RegExp(
+    r'(\d{2}:\d{2}(:\d{2}(\.\d+)?)?)(Z|z|[+-]\d{2}:?\d{2})$',
+  );
+
+  static bool _hasExplicitZone(String raw) => _explicitZone.hasMatch(raw.trim());
+
+  static String _formatYmd(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// Study-day yyyy-MM-dd for a raw `sa` value. Instants with an
+  /// explicit zone are read in local time with the 5 AM reset; plain
+  /// dates or zone-less values keep the old substring behaviour.
+  static String _dateFromSa(String sa) {
+    if (sa.length < 10) return sa;
+    if (!_hasExplicitZone(sa)) return sa.substring(0, 10);
+    final instant = DateTime.tryParse(sa)?.toUtc();
+    if (instant == null) return sa.substring(0, 10);
+    final local = instant.toLocal();
+    final effective = local.hour < _resetHour
+        ? local.subtract(const Duration(days: 1))
+        : local;
+    return _formatYmd(effective);
+  }
+
+  /// Start instant to send back to the server, preserving the
+  /// original time of day. Never midnight UTC: for a user west of
+  /// UTC that is the previous evening locally, so completing a task
+  /// moved it to the previous day.
+  String startAtApiIso() {
+    if (_hasExplicitZone(startAtRaw)) {
+      final instant = DateTime.tryParse(startAtRaw)?.toUtc();
+      if (instant != null) return instant.toIso8601String();
+    }
+    return '${date}T00:00:00.000Z';
+  }
+
+  /// UTC instant where the study day of [dateYmd] starts: 5 AM local
+  /// on that date, converted to UTC ISO.
+  static String studyDayStartIso(String dateYmd) {
+    final parsed = DateTime.tryParse(dateYmd);
+    if (parsed == null) return '${dateYmd}T00:00:00.000Z';
+    final startLocal =
+        DateTime(parsed.year, parsed.month, parsed.day, _resetHour);
+    return startLocal.toUtc().toIso8601String();
+  }
+
   factory YptTask.fromJson(Map<String, dynamic> j) {
     final sa = stringValue(j['sa']);
     return YptTask(
       id: intValue(j['id']),
       title: stringValue(j['t']),
-      date: sa.length >= 10 ? sa.substring(0, 10) : sa,
+      date: _dateFromSa(sa),
+      startAtRaw: sa,
       subjectId: intValue(j['sd']),
       status: intValue(j['s']),
       deleted: boolValue(j['dl']),

@@ -144,7 +144,7 @@ class YptApi {
       final r = await _post('/study/study-plan/rest', {
         'title': title,
         'subject_id': subjectId,
-        'start_at': '${dateYmd}T00:00:00.000Z',
+        'start_at': YptTask.studyDayStartIso(dateYmd),
         'all_day': false,
         'order': 0,
         'score': null,
@@ -173,7 +173,7 @@ class YptApi {
         'title': task.title,
         // sd 0 means no subject (General), the server takes null there.
         'subject_id': task.subjectId == 0 ? null : task.subjectId,
-        'start_at': '${task.date}T00:00:00.000Z',
+        'start_at': task.startAtApiIso(),
         'all_day': false,
         'order': task.order,
         'score': done ? 3 : null,
@@ -203,7 +203,7 @@ class YptApi {
         'title': task.title,
         // sd 0 means no subject (General), the server takes null there.
         'subject_id': task.subjectId == 0 ? null : task.subjectId,
-        'start_at': '${task.date}T00:00:00.000Z',
+        'start_at': task.startAtApiIso(),
         'all_day': false,
         'order': task.order,
         'score': score,
