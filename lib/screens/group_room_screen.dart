@@ -62,6 +62,7 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
   final _chatScroll = ScrollController();
   bool _chatScrolledOnce = false;
   bool _showStickers = false;
+  bool _showEmojis = false;
   List<StickerSet>? _stickerSets;
   bool _stickersLoading = false;
   int _stickerSetIdx = 0;
@@ -1345,6 +1346,12 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
   String? get _myNick => context.read<AppState>().user?.nickname;
 
   int get _myId {
+    // The signed-in id parsed from sign-in/reload first: the members
+    // list may not be loaded yet when the chat tab first renders, so
+    // relying on it alone left _myId at 0 and own messages looked
+    // like someone else's. Members-list lookup stays as fallback.
+    final id = context.read<AppState>().user?.userId ?? 0;
+    if (id > 0) return id;
     final nick = _myNick;
     if (nick == null || nick.isEmpty) return 0;
     for (final m in _members ?? const <GroupMember>[]) {
@@ -1356,7 +1363,12 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
   bool _isOwn(ChatMessage m) {
     if (_myId > 0 && m.senderId == _myId) return true;
     final nick = _myNick;
-    return nick != null && nick.isNotEmpty && m.senderName == nick;
+    if (nick == null || nick.isEmpty) return false;
+    // Trimmed, case-insensitive: a phone-sent message can carry a
+    // sender name that differs from the web nickname in case or
+    // spacing, and that alone used to put own messages on the left
+    // in grey. (Ishu Kr, points 1, 2, 9, 18.)
+    return m.senderName.trim().toLowerCase() == nick.trim().toLowerCase();
   }
 
   void _startChatPoll() {
@@ -1591,22 +1603,55 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
         backgroundColor: yptCardColor(context),
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
-        content: Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 4,
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            for (final e in emojis)
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: 4,
+              children: [
+                for (final e in emojis)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _toggleReaction(m, e);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Text(e, style: const TextStyle(fontSize: 26)),
+                    ),
+                  ),
+              ],
+            ),
+            // Copy sits here because bubble text is now selectable:
+            // on a phone, long-press selects the text directly, so
+            // this is the PC path to copy a message. (Ishu Kr, point 4.)
+            if (m.text.trim().isNotEmpty) ...[
+              const SizedBox(height: 6),
               InkWell(
-                borderRadius: BorderRadius.circular(20),
-                onTap: () {
+                borderRadius: BorderRadius.circular(10),
+                onTap: () async {
                   Navigator.of(ctx).pop();
-                  _toggleReaction(m, e);
+                  await Clipboard.setData(ClipboardData(text: m.text));
+                  if (!mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Message copied')),
+                  );
                 },
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: Text(e, style: const TextStyle(fontSize: 26)),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.copy, size: 16),
+                      SizedBox(width: 8),
+                      Text('Copy message', style: TextStyle(fontSize: 13)),
+                    ],
+                  ),
                 ),
               ),
+            ],
           ],
         ),
       ),
@@ -1774,6 +1819,7 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
           ),
         Expanded(child: _chatList()),
         if (_showStickers) _stickerPanel(),
+        if (_showEmojis) _emojiPanel(),
         _composer(),
       ],
     );
@@ -2190,7 +2236,12 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
         ),
       );
     } else {
-      content = Text(m.text,
+      // SelectableText, not plain Text: chat text could not be
+      // selected or copied at all before. (Ishu Kr, point 4.)
+      // On a phone, long-press now starts text selection, which is
+      // the point of this change; the reaction picker still opens
+      // on right-click on PC, and from the Copy action inside it.
+      content = SelectableText(m.text,
           style: TextStyle(color: fg, fontSize: 14.5, height: 1.35));
     }
     return Container(
@@ -2279,6 +2330,77 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
     );
   }
 
+  // Emoji picker, built in, no new package: a grid of common emoji
+  // that inserts the picked emoji into the message box. This is an
+  // emoji picker for typing, not the reaction picker. Before this,
+  // the emoji button only opened the sticker panel, so there was no
+  // way to type an emoji from the composer on PC. (Ishu Kr, point 16.)
+  static const List<String> _emojis = [
+    '😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣',
+    '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰',
+    '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜',
+    '🤪', '🤨', '🧐', '🤓', '😎', '🥸', '🤩', '🥳',
+    '😏', '😒', '😞', '😔', '😟', '😕', '🙁', '☹️',
+    '😣', '😖', '😫', '😩', '🥺', '😢', '😭', '😤',
+    '😡', '😠', '🤯', '😳', '🥵', '🥶', '😱', '😨',
+    '😰', '😥', '😓', '🤗', '🤔', '🤭', '🤫', '🤥',
+    '😶', '😐', '😑', '😬', '🙄', '😯', '😦', '😧',
+    '😮', '😲', '🥱', '😴', '🤤', '😪', '😵', '🤐',
+    '🤢', '🤮', '🤧', '😷', '🤒', '🤕', '🤑', '🤠',
+    '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍',
+    '💔', '💯', '💥', '✨', '⭐', '🌟', '🔥', '🎉',
+    '👍', '👎', '👌', '🤌', '✌️', '🤞', '🤟', '🤘',
+    '🤙', '👏', '🙌', '🙏', '💪', '🎊', '🎈', '🎁',
+    '🐶', '🐱', '🐭', '🐹', '🐰', '🦊', '🐻', '🐼',
+    '🐨', '🐯', '🦁', '🐮', '🐷', '🐸', '🐵', '🦄',
+    '🌸', '🌺', '🌻', '🌞', '🌈', '☀️', '🌧', '❄️',
+    '⚽', '🏀', '🏈', '⚾', '🎾', '🏐', '🏉', '🎱',
+    '🏓', '🏸', '🏆', '🎮', '🎲', '🎯', '🎸', '🎵',
+    '🎶', '🎧', '📚', '✏️', '📝', '💡', '🔑', '👀',
+  ];
+
+  void _insertEmoji(String emoji) {
+    final ctrl = _chatCtrl;
+    final sel = ctrl.selection;
+    final text = ctrl.text;
+    final start = sel.isValid ? sel.start : text.length;
+    final end = sel.isValid ? sel.end : text.length;
+    final newText = text.replaceRange(start, end, emoji);
+    ctrl.value = ctrl.value.copyWith(
+      text: newText,
+      selection: TextSelection.collapsed(offset: start + emoji.length),
+    );
+  }
+
+  Widget _emojiPanel() {
+    return Container(
+      height: 230,
+      decoration: BoxDecoration(
+        color: yptCardColor(context),
+        border: Border(top: BorderSide(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.1))),
+      ),
+      child: GridView.builder(
+        padding: const EdgeInsets.all(10),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 8,
+          mainAxisSpacing: 4,
+          crossAxisSpacing: 4,
+        ),
+        itemCount: _emojis.length,
+        itemBuilder: (_, i) {
+          return InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => _insertEmoji(_emojis[i]),
+            child: Center(
+              child: Text(_emojis[i],
+                  style: const TextStyle(fontSize: 24)),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _composer() {
     return Container(
       decoration: BoxDecoration(
@@ -2290,11 +2412,25 @@ class _GroupRoomScreenState extends State<GroupRoomScreen> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           IconButton(
-            tooltip: 'Stickers',
+            tooltip: 'Emoji',
             icon: Icon(Icons.emoji_emotions_outlined,
+                color: _showEmojis ? kBrand : yptGrey400(context)),
+            onPressed: () {
+              setState(() {
+                _showEmojis = !_showEmojis;
+                if (_showEmojis) _showStickers = false;
+              });
+            },
+          ),
+          IconButton(
+            tooltip: 'Stickers',
+            icon: Icon(Icons.sticky_note_2_outlined,
                 color: _showStickers ? kBrand : yptGrey400(context)),
             onPressed: () {
-              setState(() => _showStickers = !_showStickers);
+              setState(() {
+                _showStickers = !_showStickers;
+                if (_showStickers) _showEmojis = false;
+              });
               if (_showStickers) _loadStickers();
             },
           ),

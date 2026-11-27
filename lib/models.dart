@@ -374,6 +374,11 @@ class YptTask {
 
 class UserData {
   final String? jwt; // jwt (로그인 시에만)
+  final int userId; // id/ud, the signed-in user's numeric id.
+  // Used to recognise own chat messages by sender id instead of
+  // nickname only: a phone-sent message can carry a sender name
+  // that does not match the web nickname exactly, so nickname
+  // matching alone mislabels own messages as someone else's.
   final String nickname; // n
   final String category; // ct (예: HS11)
   final String? email; // e
@@ -388,6 +393,7 @@ class UserData {
 
   UserData({
     this.jwt,
+    this.userId = 0,
     required this.nickname,
     required this.category,
     this.email,
@@ -422,8 +428,27 @@ class UserData {
         .where((t) => !t.deleted && t.title.isNotEmpty)
         .toList()
       ..sort((a, b) => a.order.compareTo(b.order));
+    // Signed-in user id, Desky parity: top-level id/ud/userId.
+    // Fallback is the `u` field of the first task in `tks`: every
+    // task in this payload belongs to the signed-in user, and the
+    // captured reload/info sample carries the id there (u: 16300695).
+    // That fallback is from the captured sample, not a live check,
+    // so id matching below always keeps nickname as a second check.
+    var userId = firstIntValue(j, const ['id', 'ud', 'userId', 'u']);
+    if (userId <= 0) {
+      for (final t in tksList) {
+        if (t is Map<String, dynamic>) {
+          final u = intValue(t['u']);
+          if (u > 0) {
+            userId = u;
+            break;
+          }
+        }
+      }
+    }
     return UserData(
       jwt: j['jwt'] == null ? null : stringValue(j['jwt']),
+      userId: userId,
       nickname: stringValue(j['n']),
       category: stringValue(j['ct']),
       email: j['e'] == null ? null : stringValue(j['e']),

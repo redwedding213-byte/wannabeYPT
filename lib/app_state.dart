@@ -279,6 +279,23 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Is this chat message from the signed-in user? Sender id first
+  /// (the id parsed from sign-in/reload, with the task `u` fallback),
+  /// then nickname, compared trimmed and case-insensitive, because a
+  /// phone-sent message can carry a sender name that differs from
+  /// the web nickname in case or spacing. The toast poller and the
+  /// unread counter both use this, so an own message never toasts
+  /// and never counts as unread, even when the names do not match
+  /// exactly. (Ishu Kr, points 1, 2, 9, 18.)
+  bool isOwnChatMessage(ChatMessage m) {
+    final u = user;
+    if (u == null) return false;
+    if (u.userId > 0 && m.senderId == u.userId) return true;
+    final mine = u.nickname.trim().toLowerCase();
+    return mine.isNotEmpty &&
+        m.senderName.trim().toLowerCase() == mine;
+  }
+
   /// Check one group against the baseline and toast its newest fresh
   /// message from someone else, if any. Does not manage _chatBgBusy;
   /// callers do. The baseline seeding rule is unchanged: the first
@@ -295,9 +312,8 @@ class AppState extends ChangeNotifier {
       _chatLastSeen[group.id] = maxId;
       return;
     }
-    final myNick = user?.nickname;
     final fresh = msgs
-        .where((m) => m.id > seen && !m.isNotice && m.senderName != myNick)
+        .where((m) => m.id > seen && !m.isNotice && !isOwnChatMessage(m))
         .toList();
     _chatLastSeen[group.id] = maxId;
     if (fresh.isEmpty) return;
@@ -411,10 +427,9 @@ class AppState extends ChangeNotifier {
       groupUnread[group.id] = 0;
       unawaited(_saveChatLastRead(group.id));
     } else {
-      final mine = user?.nickname;
       groupUnread[group.id] = valid
           .where((m) =>
-              m.id > lastRead && !m.isNotice && m.senderName != mine)
+              m.id > lastRead && !m.isNotice && !isOwnChatMessage(m))
           .length;
     }
     if (groupUnread[group.id] != prevUnread ||
